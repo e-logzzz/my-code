@@ -1,6 +1,7 @@
 """CLI entry point для my-code.
 
 Обрабатывает аргументы командной строки и запускает чат.
+Ollama запускается автоматически при необходимости.
 """
 
 from __future__ import annotations
@@ -21,10 +22,14 @@ def create_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Примеры:
-  my-code                    Запустить интерактивный чат
-  my-code --model gpt-4o     Запустить с указанной моделью
-  my-code --provider ollama  Использовать локальную LLM через Ollama
-  my-code --version          Показать версию
+  my-code                         Запустить чат (Ollama запустится сам)
+  my-code --no-auto-start         Не запускать Ollama автоматически
+  my-code --model gpt-4o          Запустить с указанной моделью
+  my-code --provider openai       Использовать OpenAI
+  my-code --provider ollama       Использовать локальную LLM через Ollama
+  my-code --auto-pull             Автоматически скачать модель если её нет
+  my-code -p "refactor this"      Одноразовый промпт
+  my-code --version               Показать версию
         """,
     )
 
@@ -33,12 +38,12 @@ def create_parser() -> argparse.ArgumentParser:
         "--provider",
         type=str,
         choices=["openai", "anthropic", "ollama", "openrouter"],
-        help="LLM провайдер (по умолчанию: openai)",
+        help="LLM провайдер (по умолчанию: ollama)",
     )
     parser.add_argument(
         "--model",
         type=str,
-        help="Модель LLM (например, gpt-4o, llama3.2, claude-3-opus)",
+        help="Модель LLM (например, qwen3.5:9b, gpt-4o, claude-3-opus)",
     )
     parser.add_argument(
         "--api-key",
@@ -59,6 +64,24 @@ def create_parser() -> argparse.ArgumentParser:
         "--temperature",
         type=float,
         help="Температура генерации (0.0-2.0)",
+    )
+
+    # Опции Ollama
+    parser.add_argument(
+        "--no-auto-start",
+        action="store_true",
+        help="Не запускать Ollama автоматически (нужен ручной ollama serve)",
+    )
+    parser.add_argument(
+        "--auto-start-timeout",
+        type=int,
+        default=30,
+        help="Таймаут ожидания запуска Ollama в секундах (по умолчанию: 30)",
+    )
+    parser.add_argument(
+        "--auto-pull",
+        action="store_true",
+        help="Автоматически скачать модель если её нет в Ollama",
     )
 
     # Опции интерфейса
@@ -93,6 +116,56 @@ def create_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _ensure_ollama(config: Config, args: argparse.Namespace) -> None:
+    """Проверить/запустить Ollama, если провайдер — ollama.
+
+    Вызывается только для ollama-провайдера.
+    Автоматически запускает ollama serve, ждёт готовности,
+    проверяет наличие модели.
+    """
+    if config.llm.provider != "ollama":
+        return
+
+    # Если пользователь явно указал --no-auto-start, ничего не делаем
+    auto_start = not args.no_auto_start
+
+    try:
+        from my_code.ollama_manager import ensure_model, ensure_ollama
+
+        models = ensure_ollama(
+            base_url=config.llm.base_url,
+            timeout=args.auto_start_timeout,
+            model=config.llm.model if auto_start else None,
+            auto_start=auto_start,
+        )
+
+        # Проверяем наличие модели
+        if config.llm.model and config.llm.model not in models:
+            if args.auto_pull:
+                ensure_model(
+                    config.llm.model,
+                    base_url=config.llm.base_url,
+                    auto_pull=True,
+                )
+            else:
+                print(
+                    f"⚠️  Модель '{config.llm.model}' не найдена в Ollama.\n"
+                    f"  Скачай: ollama pull {config.llm.model}\n"
+                    f"  Или запусти с --auto-pull для авто-скачивания",
+                    flush=True,
+                )
+    except Exception as e:
+        print(f"❌ {e}", file=sys.stderr, flush=True)
+        print(
+            "\n💡 Попробуй:\n"
+            f"  my-code --no-auto-start  (если Ollama уже запущен вручную)\n"
+            f"  my-code --provider openai --model gpt-4o  (использовать облачную LLM)",
+            file=sys.stderr,
+            flush=True,
+        )
+        sys.exit(1)
+
+
 def main() -> None:
     """Главная точка входа."""
     parser = create_parser()
@@ -121,6 +194,9 @@ def main() -> None:
         config.ui.show_tokens = True
     if args.compact:
         config.ui.compact_mode = True
+
+    # Автоматический запуск Ollama (если провайдер — ollama)
+    _ensure_ollama(config, args)
 
     # Создаём и запускаем чат-сессию
     session = ChatSession(config)
