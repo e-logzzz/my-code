@@ -52,21 +52,21 @@ from my_code.tools import (
 
 console = Console()
 
-# Список всех системных команд для автодополнения
+# Список всех системных команд для автодополнения (в алфавитном порядке)
 SYSTEM_COMMANDS = [
-    "/exit",
-    "/quit",
-    "/q",
-    "/help",
-    "/h",
     "/clear",
     "/cls",
+    "/exit",
+    "/h",
+    "/help",
+    "/info",
     "/model",
     "/provider",
-    "/tools",
-    "/info",
-    "/tokens",
+    "/q",
+    "/quit",
     "/save",
+    "/tokens",
+    "/tools",
 ]
 
 # Стиль промпта prompt_toolkit (минималистичный, совпадает с Rich)
@@ -129,13 +129,12 @@ class ChatSession:
         history_dir.mkdir(parents=True, exist_ok=True)
         history_file = history_dir / "history"
 
-        # Completer для команд, начинающихся с /
-        # Показываем подсказку сразу при вводе / (complete_while_typing)
+        # Completer для команд.
+        # При вводе / сразу показывает все доступные команды.
+        # При дальнейшем наборе фильтрует по префиксу.
         completer = WordCompleter(
             SYSTEM_COMMANDS,
             ignore_case=True,
-            match_middle=False,
-            sentence=True,
         )
 
         self._prompt_session = PromptSession(
