@@ -6,6 +6,7 @@
 - Форматирование ответов (Markdown, подсветка кода)
 - Обработку системных команд (/exit, /help, /clear, /model)
 - Запуск AgentLoop для tool calling
+- Автодополнение команд (подсказки при вводе /)
 """
 
 from __future__ import annotations
@@ -13,8 +14,13 @@ from __future__ import annotations
 import json
 import shutil
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Literal
 
+from prompt_toolkit import PromptSession
+from prompt_toolkit.completion import WordCompleter
+from prompt_toolkit.history import FileHistory
+from prompt_toolkit.styles import Style
 from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
@@ -45,6 +51,29 @@ from my_code.tools import (
 )
 
 console = Console()
+
+# Список всех системных команд для автодополнения
+SYSTEM_COMMANDS = [
+    "/exit",
+    "/quit",
+    "/q",
+    "/help",
+    "/h",
+    "/clear",
+    "/cls",
+    "/model",
+    "/provider",
+    "/tools",
+    "/info",
+    "/tokens",
+    "/save",
+]
+
+# Стиль промпта prompt_toolkit (минималистичный, совпадает с Rich)
+PROMPT_STYLE = Style.from_dict({
+    "prompt": "ansicyan bold",
+    "prompt-label": "ansigreen bold",
+})
 
 # Системный промпт по умолчанию
 SYSTEM_PROMPT = """Ты — my-code, локальный AI-ассистент для программирования.
@@ -83,7 +112,40 @@ class ChatSession:
         self.messages: list[LLMMessage] = []
         self.provider: BaseLLMProvider | None = None
         self.tool_registry = create_tool_registry()
+        self._prompt_session: PromptSession | None = None
         self._init_provider()
+
+    def _get_prompt_session(self) -> PromptSession:
+        """Создать (или вернуть существующую) PromptSession с автодополнением.
+
+        Автодополнение срабатывает при вводе / — показывает список команд.
+        История команд сохраняется между сессиями.
+        """
+        if self._prompt_session is not None:
+            return self._prompt_session
+
+        # Директория для истории
+        history_dir = Path.home() / ".cache" / "my-code"
+        history_dir.mkdir(parents=True, exist_ok=True)
+        history_file = history_dir / "history"
+
+        # Completer для команд, начинающихся с /
+        # Показываем подсказку сразу при вводе / (complete_while_typing)
+        completer = WordCompleter(
+            SYSTEM_COMMANDS,
+            ignore_case=True,
+            match_middle=False,
+            sentence=True,
+        )
+
+        self._prompt_session = PromptSession(
+            completer=completer,
+            complete_while_typing=True,
+            history=FileHistory(str(history_file)),
+            style=PROMPT_STYLE,
+            enable_history_search=True,
+        )
+        return self._prompt_session
 
     def _init_provider(self) -> None:
         """Инициализация LLM-провайдера на основе конфигурации."""
@@ -225,11 +287,28 @@ class ChatSession:
             console.print(f"  [dim]  └─ {status}[/]")
 
     def _get_input(self) -> str:
-        """Получить ввод пользователя."""
-        prompt_style = "bold cyan"
+        """Получить ввод пользователя с автодополнением команд.
+
+        При вводе / появляется выпадающий список доступных команд.
+        Фильтрация по мере набора, выбор стрелочками, Enter для подтверждения.
+        История команд сохраняется между сессиями (~/.cache/my-code/history).
+        """
         console.print()
-        user_input = console.input(f"[{prompt_style}]╭─[/] [bold green]my-code[/] [{prompt_style}]> [/]")
-        console.print(f"[{prompt_style}]╰─[/]")
+        session = self._get_prompt_session()
+        try:
+            user_input = session.prompt(
+                [
+                    ("class:prompt", "╭─ "),
+                    ("class:prompt-label", "my-code"),
+                    ("class:prompt", " > "),
+                ]
+            )
+        except KeyboardInterrupt:
+            # Ctrl+C — возвращаем пустую строку, цикл обработает
+            console.print("╰─")
+            raise
+
+        console.print("╰─")
         return user_input.strip()
 
     def _handle_command(self, command: str) -> None:
