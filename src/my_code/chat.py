@@ -7,6 +7,11 @@
 - Обработку системных команд (/exit, /help, /clear, /model)
 - Запуск AgentLoop для tool calling
 - Автодополнение команд (подсказки при вводе /)
+- Проектный контекст (MY_CODE.md)
+- Git-интеграцию (/diff, /commit, /pr)
+- Историю сессий (/history)
+- Отслеживание diff изменений (/diffs)
+- AST-анализ кода
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ from prompt_toolkit import PromptSession
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.history import FileHistory
 from prompt_toolkit.styles import Style
+from rich.columns import Columns
 from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
@@ -30,6 +36,7 @@ from rich.table import Table
 
 from my_code.agent import AgentLoop
 from my_code.config import Config
+from my_code.file_diff import DiffTracker
 from my_code.llm import (
     BaseLLMProvider,
     LLMMessage,
@@ -38,6 +45,7 @@ from my_code.llm import (
     OllamaProvider,
 )
 from my_code.tools import (
+    AstAnalyzeTool,
     BashTool,
     EditTool,
     GlobTool,
@@ -56,11 +64,16 @@ console = Console()
 SYSTEM_COMMANDS = [
     "/clear",
     "/cls",
+    "/commit",
+    "/diff",
+    "/diffs",
     "/exit",
     "/h",
     "/help",
+    "/history",
     "/info",
     "/model",
+    "/pr",
     "/provider",
     "/q",
     "/quit",
@@ -88,8 +101,12 @@ SYSTEM_PROMPT = """Ты — my-code, локальный AI-ассистент д
 6. После каждого изменения файла проверяй результат."""
 
 
-def create_tool_registry() -> ToolRegistry:
-    """Создать и настроить реестр инструментов."""
+def create_tool_registry(config: Config | None = None) -> ToolRegistry:
+    """Создать и настроить реестр инструментов.
+
+    Args:
+        config: Конфигурация (для опций форматирования и diff)
+    """
     registry = ToolRegistry()
     registry.register(ThinkTool())
     registry.register(ReadTool())
@@ -98,6 +115,7 @@ def create_tool_registry() -> ToolRegistry:
     registry.register(GlobTool())
     registry.register(GrepTool())
     registry.register(BashTool())
+    registry.register(AstAnalyzeTool())
     return registry
 
 
@@ -111,9 +129,71 @@ class ChatSession:
         self.config = config
         self.messages: list[LLMMessage] = []
         self.provider: BaseLLMProvider | None = None
-        self.tool_registry = create_tool_registry()
+        self.tool_registry = create_tool_registry(config)
         self._prompt_session: PromptSession | None = None
+        self._session_id: str | None = None
+        self.diff_tracker = DiffTracker()
         self._init_provider()
+
+        # Настройка хуков ToolRegistry для форматирования и diff
+        self._setup_tool_hooks()
+
+    def _setup_tool_hooks(self) -> None:
+        """Настроить хуки ToolRegistry для форматирования и diff."""
+
+        # Хук перед выполнением: снепшот для diff (write/edit)
+        def on_before(tool_call: ToolCall) -> None:
+            if tool_call.function and tool_call.function.name in ("write", "edit"):
+                args = json.loads(tool_call.function.arguments)
+                if file_path := args.get("file_path"):
+                    self.diff_tracker.snapshot_before(file_path)
+
+        # Хук после выполнения: авто-форматирование и запись diff
+        def on_after(tool_call: ToolCall, result: ToolResult) -> None:
+            if not tool_call.function:
+                return
+            tool_name = tool_call.function.name
+            if tool_name not in ("write", "edit"):
+                return
+
+            try:
+                args = json.loads(tool_call.function.arguments)
+            except json.JSONDecodeError:
+                return
+
+            file_path = args.get("file_path", "")
+            if not file_path:
+                return
+
+            # Читаем новое содержимое для diff
+            path = Path(file_path)
+            new_content = ""
+            if path.exists():
+                try:
+                    new_content = path.read_text(encoding="utf-8")
+                except OSError:
+                    return
+
+            # Записываем diff
+            diff_record = self.diff_tracker.record_change(
+                file_path, new_content, tool_name,
+            )
+
+            # Авто-форматирование (если включено)
+            if (self.config.formatting.enabled
+                and self.config.formatting.ruff_enabled
+                and path.suffix == ".py"):
+                from my_code.tools.formatting import ruff_format
+
+                fmt_result = ruff_format(
+                    path,
+                    extra_args=self.config.formatting.ruff_args,
+                )
+                if fmt_result.formatted:
+                    result.content += f"\n🔧 Файл отформатирован через ruff"
+
+        self.tool_registry.on_before_execute = on_before
+        self.tool_registry.on_after_execute = on_after
 
     def _get_prompt_session(self) -> PromptSession:
         """Создать (или вернуть существующую) PromptSession с автодополнением.
@@ -156,7 +236,7 @@ class ChatSession:
         self._prompt_session = PromptSession(
             completer=completer,
             complete_while_typing=True,
-            complete_style="multi_column",  # Показывать в несколько колонок
+            complete_style="multi_column",
             history=FileHistory(str(history_file)),
             style=PROMPT_STYLE,
             enable_history_search=True,
@@ -198,46 +278,71 @@ class ChatSession:
 
     def run(self) -> None:
         """Запустить основной цикл чата."""
-        self._print_welcome()
-        self.messages.append(LLMMessage(role="system", content=SYSTEM_PROMPT))
-
-        while True:
+        # Загружаем контекст проекта из MY_CODE.md
+        system_content = SYSTEM_PROMPT
+        if self.config.project.enabled:
             try:
-                user_input = self._get_input()
-            except (EOFError, KeyboardInterrupt):
-                self._print_system("\n👋 До свидания!")
-                break
+                from my_code.project_context import find_project_context
 
-            if not user_input:
-                continue
+                context = find_project_context(max_size=self.config.project.max_size)
+                if context:
+                    block = context.to_system_prompt_block()
+                    if block:
+                        system_content += "\n" + block
+                        console.print(
+                            f"  [dim]📄 Контекст проекта: {context.source_path}[/]"
+                        )
+            except Exception:
+                pass  # Не фатально
 
-            # Обработка системных команд
-            if user_input.startswith("/"):
-                self._handle_command(user_input)
-                continue
+        self._print_welcome()
+        self.messages.append(LLMMessage(role="system", content=system_content))
 
-            # Добавляем сообщение пользователя в историю
-            self.messages.append(LLMMessage(role="user", content=user_input))
-            self._trim_history()
+        try:
+            while True:
+                try:
+                    user_input = self._get_input()
+                except (EOFError, KeyboardInterrupt):
+                    self._print_system("\n👋 До свидания!")
+                    break
 
-            # Запускаем Agent Loop с tool calling
-            self._print_thinking()
+                if not user_input:
+                    continue
 
-            agent_loop = AgentLoop(
-                provider=self.provider,
-                tool_registry=self.tool_registry,
-                on_tool_call=self._on_tool_call,
-                on_tool_result=self._on_tool_result,
-            )
+                # Обработка системных команд
+                if user_input.startswith("/"):
+                    self._handle_command(user_input)
+                    continue
 
-            response = agent_loop.run(self.messages)
-
-            if response:
-                self.messages.append(LLMMessage(role="assistant", content=response.content))
+                # Добавляем сообщение пользователя в историю
+                self.messages.append(LLMMessage(role="user", content=user_input))
                 self._trim_history()
-                self._print_response(response)
-            else:
-                self._print_error("Не удалось получить ответ от модели")
+
+                # Запускаем Agent Loop с tool calling
+                self._print_thinking()
+
+                agent_loop = AgentLoop(
+                    provider=self.provider,
+                    tool_registry=self.tool_registry,
+                    on_tool_call=self._on_tool_call,
+                    on_tool_result=self._on_tool_result,
+                )
+
+                response = agent_loop.run(self.messages)
+
+                if response:
+                    self.messages.append(LLMMessage(role="assistant", content=response.content))
+                    self._trim_history()
+                    self._print_response(response)
+
+                    # Показываем diff если были изменения
+                    if self.config.git.auto_summary:
+                        self._auto_show_diffs()
+                else:
+                    self._print_error("Не удалось получить ответ от модели")
+        finally:
+            # Авто-сохранение сессии при завершении
+            self._auto_save_session()
 
     @staticmethod
     def _parse_tool_args(tool_call: ToolCall) -> dict[str, Any]:
@@ -332,6 +437,11 @@ class ChatSession:
         cmd = command.lower().strip()
         args = cmd.split(maxsplit=1)
 
+        # Голый / без команды — показываем список доступных команд
+        if cmd in ("/", "/?"):
+            self._print_commands_hint()
+            return
+
         if cmd in ("/exit", "/quit", "/q"):
             self._print_system("👋 До свидания!")
             raise SystemExit(0)
@@ -374,6 +484,31 @@ class ChatSession:
         elif args[0] == "/save":
             self._save_history()
 
+        # === НОВЫЕ КОМАНДЫ ===
+
+        # Git diff
+        elif cmd == "/diff":
+            self._handle_git_diff()
+
+        # Session diffs (изменения файлов в этой сессии)
+        elif cmd == "/diffs":
+            self._handle_session_diffs()
+
+        # Git commit
+        elif args[0] == "/commit":
+            if len(args) > 1:
+                self._handle_git_commit(args[1])
+            else:
+                self._print_error("Укажи сообщение: /commit <message>")
+
+        # Git PR
+        elif cmd == "/pr":
+            self._handle_git_pr()
+
+        # History
+        elif args[0] == "/history":
+            self._handle_history(args[1] if len(args) > 1 else "")
+
         else:
             self._print_system(f"❌ Неизвестная команда: {command}\n  Введите /help для списка команд")
 
@@ -381,6 +516,10 @@ class ChatSession:
         """Вывести приветственное сообщение."""
         terminal_width = shutil.get_terminal_size().columns
         tools_count = len(self.tool_registry.tool_names)
+
+        # Список команд для хинта
+        commands_hint = "  ".join(SYSTEM_COMMANDS)
+
         console.print()
         console.print(
             Panel.fit(
@@ -389,9 +528,10 @@ class ChatSession:
                 f"[dim]Провайдер:[/] [green]{self.config.llm.provider}[/]\n"
                 f"[dim]Инструменты:[/] [green]{tools_count}[/] доступно  "
                 f"[dim]Tool calling:[/] [green]✅[/]\n"
-                "[dim]Введите [/dim][bold]/help[/bold][dim] для списка команд[/dim]",
+                f"[dim]Команды:[/] [cyan]{commands_hint}[/]\n"
+                "[dim]Введите [/dim][bold]/[/bold][dim] для подсказки или [/dim][bold]/help[/bold][dim] для справки[/dim]",
                 border_style="cyan",
-                width=min(terminal_width, 60),
+                width=min(terminal_width, 80),
             )
         )
         console.print()
@@ -413,6 +553,16 @@ class ChatSession:
         table.add_row("/save", "Сохранить историю в файл")
 
         console.print(table)
+        console.print()
+
+    def _print_commands_hint(self) -> None:
+        """Вывести краткий список команд (при вводе / без команды)."""
+        from rich.columns import Columns
+
+        console.print()
+        console.print("[bold cyan]📋 Доступные команды:[/]")
+        console.print(Columns(SYSTEM_COMMANDS, equal=True, column_first=True))
+        console.print("[dim]Введите /help для подробной справки[/]")
         console.print()
 
     def _print_tools(self) -> None:
@@ -524,3 +674,256 @@ class ChatSession:
             json.dump(history_data, f, ensure_ascii=False, indent=2)
 
         self._print_system(f"💾 История сохранена в {filename}")
+
+    # ========================================================================
+    # Git-хендлеры
+    # ========================================================================
+
+    def _handle_git_diff(self) -> None:
+        """Показать git diff (staged + unstaged)."""
+        if not self._check_git_repo():
+            return
+
+        from my_code.git_commands import get_diff
+
+        diff_result = get_diff()
+        if not diff_result.has_changes:
+            self._print_system("Нет изменений для показа")
+            return
+
+        # Staged diff
+        if diff_result.staged:
+            console.print(Panel(
+                Syntax(diff_result.staged, "diff", theme="monokai"),
+                title="💎 Staged changes",
+                border_style="green",
+            ))
+
+        # Unstaged diff
+        if diff_result.unstaged:
+            console.print(Panel(
+                Syntax(diff_result.unstaged, "diff", theme="monokai"),
+                title="📝 Unstaged changes",
+                border_style="yellow",
+            ))
+
+    def _handle_session_diffs(self) -> None:
+        """Показать изменения файлов за текущую сессию."""
+        diffs = self.diff_tracker.get_session_diffs()
+        if not diffs:
+            self._print_system("Нет изменений файлов в этой сессии")
+            return
+
+        for diff in diffs:
+            panel_text = self.diff_tracker.format_diff_panel(diff)
+            console.print(Panel(
+                Syntax(diff.diff_text, "diff", theme="monokai")
+                if diff.diff_text else panel_text,
+                title=f"📝 {diff.file_path} ({diff.tool_name})",
+                border_style="cyan",
+            ))
+
+        console.print(f"\n[dim]Всего изменений: {len(diffs)}[/]\n")
+
+    def _handle_git_commit(self, message: str) -> None:
+        """Сделать git commit с указанным сообщением.
+
+        Args:
+            message: Сообщение коммита
+        """
+        if not self._check_git_repo():
+            return
+
+        from my_code.git_commands import create_commit
+
+        console.print(f"[dim]⏳ Коммит: {message}[/]")
+        result = create_commit(message)
+
+        if result.success:
+            self._print_system(
+                f"✅ Коммит создан: {result.commit_hash or '?'}\n"
+                f"   {result.message}"
+            )
+        else:
+            self._print_error(f"Ошибка коммита: {result.error or 'неизвестная ошибка'}")
+
+    def _handle_git_pr(self) -> None:
+        """Создать Pull Request через gh CLI."""
+        if not self._check_git_repo():
+            return
+
+        from my_code.git_commands import create_pr
+
+        console.print("[dim]⏳ Создание PR...[/]")
+        result = create_pr()
+
+        if result.success and result.url:
+            self._print_system(f"✅ Pull Request создан: {result.url}")
+        else:
+            self._print_error(f"Ошибка создания PR: {result.error or 'неизвестная ошибка'}")
+
+    def _handle_history(self, args: str) -> None:
+        """Обработать команду /history.
+
+        Форматы:
+            /history          — список последних сессий
+            /history list     — список последних сессий
+            /history search <query> — поиск по сессиям
+            /history load <id> — загрузить сессию
+            /history delete <id> — удалить сессию
+
+        Args:
+            args: Аргументы команды (всё после /history)
+        """
+        from my_code.session_history import SessionHistory
+
+        history = SessionHistory()
+        parts = args.strip().split(maxsplit=1) if args else []
+
+        if not parts or parts[0] in ("list", "ls"):
+            # Список сессий
+            sessions = history.list_sessions(limit=20)
+            if not sessions:
+                self._print_system("Нет сохранённых сессий")
+                return
+
+            table = Table(
+                title="📚 История сессий",
+                show_header=True,
+                header_style="bold cyan",
+            )
+            table.add_column("ID", style="green")
+            table.add_column("Дата", style="white")
+            table.add_column("Модель", style="yellow")
+            table.add_column("Сообщений", style="cyan")
+            table.add_column("Превью", style="dim", no_wrap=False)
+
+            for s in sessions:
+                table.add_row(
+                    s.session_id,
+                    s.created_at[:19] if s.created_at else "?",
+                    s.model,
+                    str(s.message_count),
+                    s.preview[:80] if s.preview else "",
+                )
+
+            console.print(table)
+            console.print()
+
+        elif parts[0] == "search" and len(parts) > 1:
+            # Поиск
+            query = parts[1]
+            results = history.search(query, limit=10)
+            if not results:
+                self._print_system(f"Ничего не найдено по запросу: {query}")
+                return
+
+            self._print_system(f"🔍 Найдено сессий: {len(results)}")
+            for r in results:
+                console.print(
+                    f"  [green]{r.session_id}[/] "
+                    f"[dim]{r.created_at[:19] if r.created_at else '?'}[/] "
+                    f"[yellow]{r.model}[/] "
+                    f"[cyan]{r.message_count}[/] msgs"
+                )
+                if r.preview:
+                    console.print(f"    [dim]{r.preview[:100]}[/]")
+            console.print()
+
+        elif parts[0] == "load" and len(parts) > 1:
+            # Загрузка сессии
+            session_id = parts[1]
+            messages = history.load_session(session_id)
+            if messages is None:
+                self._print_error(f"Сессия не найдена: {session_id}")
+                return
+
+            # Заменяем текущую историю (сохраняем system prompt)
+            if self.messages and self.messages[0].role == "system":
+                self.messages = [self.messages[0]] + messages
+            else:
+                self.messages = messages
+
+            self._print_system(
+                f"📂 Загружена сессия {session_id} "
+                f"({len(messages)} сообщений)"
+            )
+
+        elif parts[0] == "delete" and len(parts) > 1:
+            # Удаление сессии
+            session_id = parts[1]
+            if history.delete_session(session_id):
+                self._print_system(f"🗑️ Сессия удалена: {session_id}")
+            else:
+                self._print_error(f"Сессия не найдена: {session_id}")
+
+        else:
+            self._print_error(
+                "Форматы: /history, /history list, "
+                "/history search <query>, /history load <id>, "
+                "/history delete <id>"
+            )
+
+    # ========================================================================
+    # Авто-показ diff и сохранение сессии
+    # ========================================================================
+
+    def _auto_show_diffs(self) -> None:
+        """Автоматически показать diff после изменений (если включено в конфиге)."""
+        diffs = self.diff_tracker.get_session_diffs()
+        if not diffs:
+            return
+
+        # Показываем только последний diff
+        last_diff = diffs[-1]
+        panel_text = self.diff_tracker.format_diff_panel(last_diff)
+
+        if last_diff.diff_text:
+            console.print(Panel(
+                Syntax(last_diff.diff_text, "diff", theme="monokai"),
+                title=f"📝 Изменено: {last_diff.file_path}",
+                border_style="cyan",
+            ))
+        else:
+            console.print(Panel(
+                panel_text,
+                title=f"📝 Изменено: {last_diff.file_path}",
+                border_style="cyan",
+            ))
+
+    def _auto_save_session(self) -> None:
+        """Автоматически сохранить сессию при завершении."""
+        if len(self.messages) <= 1:
+            return  # Только system prompt — нечего сохранять
+
+        try:
+            from my_code.session_history import SessionHistory
+
+            history = SessionHistory()
+            sid = history.save_session(
+                messages=self.messages,
+                model=self.config.llm.model,
+                provider=self.config.llm.provider,
+                session_id=self._session_id,
+            )
+            if sid:
+                self._session_id = sid
+                console.print(
+                    f"\n  [dim]💾 Сессия сохранена: {sid}[/]"
+                )
+        except Exception as e:
+            # Не фатально, просто логируем
+            console.print(f"\n  [dim]⚠️ Не удалось сохранить сессию: {e}[/]")
+
+    def _check_git_repo(self) -> bool:
+        """Проверить, находимся ли в git-репозитории.
+
+        Returns:
+            True если в git-репозитории
+        """
+        from my_code.git_commands import is_git_repo
+
+        if not is_git_repo():
+            self._print_error("Это не git-репозиторий")
+            return False
+        return True

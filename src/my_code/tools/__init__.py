@@ -18,6 +18,7 @@ from my_code.tools.write import WriteTool
 from my_code.tools.edit import EditTool
 from my_code.tools.glob_tool import GlobTool
 from my_code.tools.grep import GrepTool
+from my_code.tools.ast_tool import AstAnalyzeTool
 from my_code.tools.bash import BashTool
 
 __all__ = [
@@ -34,4 +35,5 @@ __all__ = [
     "GlobTool",
     "GrepTool",
     "BashTool",
+    "AstAnalyzeTool",
 ]

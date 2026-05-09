@@ -4,7 +4,7 @@
 - ToolCall/ToolResult — data models для передачи между LLM и инструментами
 - ToolDefinition — JSON Schema для описания инструмента (передаётся LLM)
 - BaseTool — базовый класс для всех инструментов
-- ToolRegistry — реестр всех доступных инструментов
+- ToolRegistry — реестр всех доступных инструментов, авто-форматирование, diff
 """
 
 from __future__ import annotations
@@ -12,7 +12,8 @@ from __future__ import annotations
 import json
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any
+from pathlib import Path
+from typing import Any, Callable
 
 
 # ============================================================================
@@ -148,10 +149,17 @@ class ToolRegistry:
     - Регистрировать инструменты
     - Получать их определения для LLM
     - Выполнять инструменты по имени
+    - Авто-форматирование кода после write/edit
+    - Отслеживание diff изменений
     """
 
     def __init__(self):
         self._tools: dict[str, BaseTool] = {}
+        # Опциональные коллбэки для пост-процессинга
+        self.on_before_execute: Callable[[ToolCall], None] | None = None
+        """Вызывается перед выполнением инструмента (для snapshot)."""
+        self.on_after_execute: Callable[[ToolCall, ToolResult], None] | None = None
+        """Вызывается после выполнения (для форматирования/diff)."""
 
     def register(self, tool: BaseTool) -> None:
         """Зарегистрировать инструмент."""
@@ -171,7 +179,12 @@ class ToolRegistry:
         ]
 
     def execute(self, tool_call: ToolCall) -> ToolResult:
-        """Выполнить инструмент на основе ToolCall."""
+        """Выполнить инструмент на основе ToolCall.
+
+        Поддерживает хуки:
+        - on_before_execute: для снятия снепшотов (diff)
+        - on_after_execute: для авто-форматирования и записи diff
+        """
         if not tool_call.function:
             return ToolResult(
                 tool_call_id=tool_call.id,
@@ -205,14 +218,31 @@ class ToolRegistry:
                 is_error=True,
             )
 
+        # Хук: перед выполнением (для snapshot файла)
+        if self.on_before_execute:
+            try:
+                self.on_before_execute(tool_call)
+            except Exception:
+                pass  # Не фатально
+
+        # Выполняем инструмент
         try:
-            return tool.execute(**parsed_args)
+            result = tool.execute(**parsed_args)
         except Exception as e:
-            return ToolResult(
+            result = ToolResult(
                 tool_call_id=tool_call.id,
                 content=f"❌ Ошибка при выполнении {tool_call.function.name}: {e}",
                 is_error=True,
             )
+
+        # Хук: после выполнения (для форматирования и diff)
+        if self.on_after_execute and not result.is_error:
+            try:
+                self.on_after_execute(tool_call, result)
+            except Exception:
+                pass  # Не фатально
+
+        return result
 
     @property
     def tool_names(self) -> list[str]:

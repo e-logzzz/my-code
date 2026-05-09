@@ -61,11 +61,39 @@ class UIConfig(BaseModel):
     compact_mode: bool = Field(default=False, description="Компактный режим (без лишних отступов)")
 
 
+class FormatConfig(BaseModel):
+    """Настройки авто-форматирования."""
+
+    enabled: bool = Field(default=True, description="Включить авто-форматирование")
+    ruff_enabled: bool = Field(default=True, description="Форматирование Python через ruff")
+    ruff_args: str = Field(default="", description="Дополнительные аргументы ruff format")
+    auto_format_on_write: bool = Field(default=True, description="Форматировать после write")
+    auto_format_on_edit: bool = Field(default=True, description="Форматировать после edit")
+
+
+class ProjectConfig(BaseModel):
+    """Настройки контекста проекта."""
+
+    enabled: bool = Field(default=True, description="Авто-загрузка MY_CODE.md")
+    filename: str = Field(default="MY_CODE.md", description="Имя файла контекста")
+    max_size: int = Field(default=10_000, description="Максимальный размер файла контекста (символов)")
+
+
+class GitConfig(BaseModel):
+    """Настройки git-интеграции."""
+
+    enabled: bool = Field(default=True, description="Включить git-команды (/diff, /commit, /pr)")
+    auto_summary: bool = Field(default=False, description="Показывать diff после изменений")
+
+
 class Config(BaseModel):
     """Главная конфигурация my-code."""
 
     llm: LLMConfig = Field(default_factory=LLMConfig)
     ui: UIConfig = Field(default_factory=UIConfig)
+    formatting: FormatConfig = Field(default_factory=FormatConfig)
+    project: ProjectConfig = Field(default_factory=ProjectConfig)
+    git: GitConfig = Field(default_factory=GitConfig)
 
     @classmethod
     def load(cls) -> "Config":
