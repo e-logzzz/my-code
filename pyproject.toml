@@ -1,0 +1,29 @@
+[project]
+name = "my-code"
+version = "0.1.0"
+description = "Local AI coding assistant — аналог Claude Code"
+readme = "README.md"
+authors = [
+    { name = "Egor", email = "egorloginov104xxx@gmail.com" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "openai>=1.0.0",
+    "rich>=13.0.0",
+    "pydantic>=2.0.0",
+    "pyyaml>=6.0",
+    "httpx>=0.25.0",
+]
+
+[project.scripts]
+my-code = "my_code.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.11.11,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.3",
+    "pytest-timeout>=2.4.0",
+]
