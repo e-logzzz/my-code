@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from prompt_toolkit import PromptSession
-from prompt_toolkit.completion import WordCompleter
+from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.history import FileHistory
 from prompt_toolkit.styles import Style
 from rich.console import Console
@@ -129,17 +129,34 @@ class ChatSession:
         history_dir.mkdir(parents=True, exist_ok=True)
         history_file = history_dir / "history"
 
-        # Completer для команд.
+        # Кастомный completer для команд.
         # При вводе / сразу показывает все доступные команды.
         # При дальнейшем наборе фильтрует по префиксу.
-        completer = WordCompleter(
-            SYSTEM_COMMANDS,
-            ignore_case=True,
-        )
+        class _CommandCompleter(Completer):
+            """Completer для команд my-code.
+
+            Показывает все команды при вводе /, фильтрует по мере набора.
+            """
+
+            def get_completions(self, document, complete_event):
+                text = document.text_before_cursor
+                # Показываем подсказки только когда ввод начинается с /
+                if not text.startswith("/"):
+                    return
+                for cmd in SYSTEM_COMMANDS:
+                    if cmd.startswith(text):
+                        yield Completion(
+                            cmd,
+                            start_position=-len(text),
+                            display=cmd,
+                        )
+
+        completer = _CommandCompleter()
 
         self._prompt_session = PromptSession(
             completer=completer,
             complete_while_typing=True,
+            complete_style="multi_column",  # Показывать в несколько колонок
             history=FileHistory(str(history_file)),
             style=PROMPT_STYLE,
             enable_history_search=True,
