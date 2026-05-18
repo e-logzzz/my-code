@@ -45,6 +45,18 @@ class GlobTool(BaseTool):
             "required": ["pattern"],
         }
 
+    @property
+    def read_only(self) -> bool:
+        return True
+
+    @property
+    def concurrent_safe(self) -> bool:
+        return True
+
+    @property
+    def cacheable(self) -> bool:
+        return True
+
     def execute(self, pattern: str, path: str = ".") -> ToolResult:
         """Найти файлы по glob pattern."""
         search_path = Path(path).resolve()
@@ -71,7 +83,11 @@ class GlobTool(BaseTool):
             # Используем pathlib для glob
             # Сначала pathlib, затем fallback на стандартный glob
             matches = []
-            for p in search_path.rglob(pattern) if "**" in pattern else search_path.glob(pattern):
+            for p in (
+                search_path.rglob(pattern)
+                if "**" in pattern
+                else search_path.glob(pattern)
+            ):
                 if p.is_file():
                     try:
                         rel_path = p.relative_to(cwd)
@@ -87,9 +103,7 @@ class GlobTool(BaseTool):
                 )
                 # Делаем пути относительными
                 matches = [
-                    str(Path(m).relative_to(cwd))
-                    for m in matches
-                    if Path(m).is_file()
+                    str(Path(m).relative_to(cwd)) for m in matches if Path(m).is_file()
                 ]
 
             # Сортируем

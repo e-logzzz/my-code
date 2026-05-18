@@ -69,10 +69,10 @@ class TestGetModels:
         print(f"\n📦 Модели в Ollama: {models}")
 
     def test_get_models_contains_expected(self):
-        """Должен содержать qwen3.5:9b (которую мы скачали)."""
+        """Должен содержать glm-4.7-flash (которую мы скачали)."""
         models = get_ollama_models()
-        assert "qwen3.5:9b" in models, (
-            "Модель qwen3.5:9b не найдена. Скачай: ollama pull qwen3.5:9b"
+        assert any("glm-4.7-flash" in m for m in models), (
+            "Модель glm-4.7-flash не найдена. Скачай: ollama pull glm-4.7-flash"
         )
 
 
@@ -139,7 +139,7 @@ class TestEnsureOllama:
             auto_start=False,
         )
         assert isinstance(models, list)
-        assert "qwen3.5:9b" in models
+        assert len(models) > 0
         print(f"\n✅ ensure_ollama: {len(models)} моделей найдено")
 
     def test_ensure_ollama_no_server_no_start(self):

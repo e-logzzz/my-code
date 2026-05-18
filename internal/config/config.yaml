@@ -1,0 +1,25 @@
+# Конфигурация my-code
+
+# Провайдер LLM: "openai" или "ollama"
+llm_provider: ollama
+
+# Модель LLM
+llm_model: llama3
+
+# Температура генерации (0.0–2.0)
+temperature: 0.3
+
+# Максимальное количество токенов в ответе
+max_tokens: 8192
+
+# Настройки OpenAI
+openai:
+  api_key: ""
+  base_url: "https://api.openai.com/v1"
+
+# Настройки Ollama
+ollama:
+  url: "http://localhost:11434"
+
+# Уровень логирования: debug, info, warn, error
+log_level: info

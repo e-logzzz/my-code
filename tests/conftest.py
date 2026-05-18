@@ -20,21 +20,21 @@ from my_code.tools import (
 
 
 @pytest.fixture(scope="session")
-def qwen_provider() -> OllamaProvider:
-    """Fixture: Ollama provider с qwen3.5:9b."""
+def glm_provider() -> OllamaProvider:
+    """Fixture: Ollama provider с glm-4.7-flash."""
     return OllamaProvider(
-        model="qwen3.5:9b",
+        model="glm-4.7-flash",
         base_url="http://127.0.0.1:11434/v1",
         max_tokens=4096,
-        temperature=0.3,
+        temperature=0.1,
     )
 
 
 @pytest.fixture(scope="session")
-def granite_provider() -> OllamaProvider:
-    """Fixture: Ollama provider с granite4.1:8b (для сравнения)."""
+def glm_provider_2() -> OllamaProvider:
+    """Fixture: второй Ollama provider с glm-4.7-flash (альтернативная температура)."""
     return OllamaProvider(
-        model="granite4.1:8b",
+        model="glm-4.7-flash",
         base_url="http://127.0.0.1:11434/v1",
         max_tokens=4096,
         temperature=0.3,

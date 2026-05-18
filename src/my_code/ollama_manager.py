@@ -9,12 +9,12 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import subprocess
 import time
 from pathlib import Path
-from typing import Literal
 
 # Типичные места, где может быть установлена Ollama
 OLLAMA_LOCATIONS: list[str] = [
@@ -34,9 +34,12 @@ DEFAULT_START_TIMEOUT = 30
 # Интервал опроса сервера (секунд)
 POLL_INTERVAL = 0.5
 
+logger = logging.getLogger(__name__)
+
 
 class OllamaError(Exception):
     """Ошибка, связанная с Ollama."""
+
     pass
 
 
@@ -75,7 +78,7 @@ def check_ollama_running(base_url: str | None = None) -> bool:
     api_url = f"{api_url}/api/tags"
 
     try:
-        with httpx.Client(timeout=2.0) as client:
+        with httpx.Client(timeout=httpx.Timeout(2.0)) as client:
             response = client.get(api_url)
             response.raise_for_status()
             return True
@@ -97,12 +100,13 @@ def start_ollama(binary_path: str, base_url: str | None = None) -> None:
     if base_url:
         # Из base_url (http://127.0.0.1:11434/v1) извлекаем хост:порт
         import re
+
         match = re.match(r"https?://([^/]+)", base_url)
         if match:
             env["OLLAMA_HOST"] = match.group(1)
 
     try:
-        process = subprocess.Popen(
+        subprocess.Popen(
             [binary_path, "serve"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -161,7 +165,8 @@ def get_ollama_models(base_url: str | None = None) -> list[str]:
             response.raise_for_status()
             data = response.json()
             return [m["name"] for m in data.get("models", [])]
-    except Exception:
+    except Exception as exc:
+        logger.debug("Failed to fetch Ollama models from %s: %s", api_url, exc)
         return []
 
 
@@ -221,7 +226,7 @@ def ensure_ollama(
         )
 
     # Шаг 4: Запускаем сервер
-    print(f"🚀 Запускаю Ollama...", flush=True)
+    print("🚀 Запускаю Ollama...", flush=True)
     try:
         start_ollama(binary, url)
     except OllamaError:
@@ -240,8 +245,7 @@ def ensure_ollama(
     models = get_ollama_models(url)
     if model and model not in models:
         print(
-            f"⚠️  Модель '{model}' не найдена в Ollama.\n"
-            f"  Скачай: ollama pull {model}",
+            f"⚠️  Модель '{model}' не найдена в Ollama.\n  Скачай: ollama pull {model}",
             flush=True,
         )
 

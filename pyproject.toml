@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Local AI coding assistant — аналог Claude Code"
 readme = "README.md"
 authors = [
-    { name = "Egor", email = "egorloginov104xxx@gmail.com" }
+    { name = "Egor" }
 ]
 requires-python = ">=3.11"
 dependencies = [
@@ -14,17 +14,29 @@ dependencies = [
     "pyyaml>=6.0",
     "httpx>=0.25.0",
     "prompt-toolkit>=3.0.0",
+    "mcp>=1.27.1",
 ]
 
 [project.scripts]
 my-code = "my_code.cli:main"
 
 [build-system]
-requires = ["uv_build>=0.11.11,<0.12.0"]
+requires = ["uv_build>=0.11.11,<1.0.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
     "pytest>=9.0.3",
     "pytest-timeout>=2.4.0",
+    "ruff>=0.11.0",
 ]
+
+[project.optional-dependencies]
+html = [
+    "beautifulsoup4>=4.12.0",
+    "markdownify>=1.0.0",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"

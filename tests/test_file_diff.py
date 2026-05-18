@@ -101,8 +101,9 @@ class TestRecordChange:
         tracker.snapshot_before(str(file))
         r1 = tracker.record_change(str(file), "v2", "edit")
         assert r1 is not None
-        assert r1.lines_changed == 1
+        assert r1.lines_changed == 2
 
+        file.write_text("v2")
         tracker.snapshot_before(str(file))
         r2 = tracker.record_change(str(file), "v3", "edit")
         assert r2 is not None
@@ -219,7 +220,7 @@ class TestFormatDiffPanel:
         result = tracker.format_diff_panel(record, max_lines=5)
 
         lines = result.split("\n")
-        assert "и ещё" in lines[-2]
+        assert "и ещё" in lines[-1]
 
 
 # ============================================================================

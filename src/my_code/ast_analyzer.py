@@ -12,7 +12,6 @@ from __future__ import annotations
 import ast
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 
 @dataclass
@@ -164,27 +163,31 @@ class PythonASTAnalyzer:
             # Импорты
             if isinstance(node, ast.Import):
                 for alias in node.names:
-                    imports.append(ImportInfo(
-                        module=alias.name,
-                        names=[alias.asname or alias.name],
-                        line=node.lineno,
-                        is_from=False,
-                    ))
+                    imports.append(
+                        ImportInfo(
+                            module=alias.name,
+                            names=[alias.asname or alias.name],
+                            line=node.lineno,
+                            is_from=False,
+                        )
+                    )
 
             elif isinstance(node, ast.ImportFrom):
                 module = node.module or ""
-                names = [
-                    alias.asname or alias.name for alias in node.names
-                ]
-                imports.append(ImportInfo(
-                    module=module,
-                    names=names,
-                    line=node.lineno,
-                    is_from=True,
-                ))
+                names = [alias.asname or alias.name for alias in node.names]
+                imports.append(
+                    ImportInfo(
+                        module=module,
+                        names=names,
+                        line=node.lineno,
+                        is_from=True,
+                    )
+                )
 
             # Функции верхнего уровня
-            elif isinstance(node, ast.FunctionDef) or isinstance(node, ast.AsyncFunctionDef):
+            elif isinstance(node, ast.FunctionDef) or isinstance(
+                node, ast.AsyncFunctionDef
+            ):
                 func_info = self._analyze_function(node)
                 functions.append(func_info)
                 issues.extend(self._check_function_issues(func_info))
@@ -216,10 +219,12 @@ class PythonASTAnalyzer:
         """Проанализировать функцию/метод."""
         name = node.name  # type: ignore
         args = [
-            arg.arg for arg in node.args.args  # type: ignore
+            arg.arg
+            for arg in node.args.args  # type: ignore
         ]
         decorators = [
-            self._get_decorator_name(d) for d in node.decorator_list  # type: ignore
+            self._get_decorator_name(d)
+            for d in node.decorator_list  # type: ignore
         ]
         docstring = ast.get_docstring(node)  # type: ignore
 
@@ -238,12 +243,8 @@ class PythonASTAnalyzer:
 
     def _analyze_class(self, node: ast.ClassDef) -> ClassInfo:
         """Проанализировать класс."""
-        bases = [
-            self._get_expr_name(b) for b in node.bases
-        ]
-        decorators = [
-            self._get_decorator_name(d) for d in node.decorator_list
-        ]
+        bases = [self._get_expr_name(b) for b in node.bases]
+        decorators = [self._get_decorator_name(d) for d in node.decorator_list]
         docstring = ast.get_docstring(node)
 
         methods: list[FunctionInfo] = []
@@ -322,45 +323,53 @@ class PythonASTAnalyzer:
 
         # Слишком длинная функция
         if body_len > 50:
-            issues.append(Issue(
-                severity="warning",
-                line=func.line_start,
-                message=f"Функция '{func.name}' слишком длинная ({body_len} строк)",
-                rule="function-too-long",
-            ))
+            issues.append(
+                Issue(
+                    severity="warning",
+                    line=func.line_start,
+                    message=f"Функция '{func.name}' слишком длинная ({body_len} строк)",
+                    rule="function-too-long",
+                )
+            )
 
         # Высокая сложность
         if func.cyclomatic_complexity > 10:
-            issues.append(Issue(
-                severity="warning",
-                line=func.line_start,
-                message=(
-                    f"Функция '{func.name}' имеет высокую цикломатическую "
-                    f"сложность ({func.cyclomatic_complexity})"
-                ),
-                rule="high-complexity",
-            ))
+            issues.append(
+                Issue(
+                    severity="warning",
+                    line=func.line_start,
+                    message=(
+                        f"Функция '{func.name}' имеет высокую цикломатическую "
+                        f"сложность ({func.cyclomatic_complexity})"
+                    ),
+                    rule="high-complexity",
+                )
+            )
 
         # Слишком много аргументов
         if len(func.args) > 5:
-            issues.append(Issue(
-                severity="warning",
-                line=func.line_start,
-                message=(
-                    f"Функция '{func.name}' имеет {len(func.args)} "
-                    f"аргументов (максимум рекомендуется 5)"
-                ),
-                rule="too-many-args",
-            ))
+            issues.append(
+                Issue(
+                    severity="warning",
+                    line=func.line_start,
+                    message=(
+                        f"Функция '{func.name}' имеет {len(func.args)} "
+                        f"аргументов (максимум рекомендуется 5)"
+                    ),
+                    rule="too-many-args",
+                )
+            )
 
         # Нет docstring у публичной функции
         if not func.docstring and not func.name.startswith("_"):
-            issues.append(Issue(
-                severity="info",
-                line=func.line_start,
-                message=f"Публичная функция '{func.name}' без docstring",
-                rule="missing-docstring",
-            ))
+            issues.append(
+                Issue(
+                    severity="info",
+                    line=func.line_start,
+                    message=f"Публичная функция '{func.name}' без docstring",
+                    rule="missing-docstring",
+                )
+            )
 
         return issues
 
@@ -371,12 +380,14 @@ class PythonASTAnalyzer:
         # Проверяем wildcard импорты
         for imp in imports:
             if imp.is_from and "*" in imp.names:
-                issues.append(Issue(
-                    severity="warning",
-                    line=imp.line,
-                    message=f"Wildcard import: from {imp.module} import *",
-                    rule="wildcard-import",
-                ))
+                issues.append(
+                    Issue(
+                        severity="warning",
+                        line=imp.line,
+                        message=f"Wildcard import: from {imp.module} import *",
+                        rule="wildcard-import",
+                    )
+                )
 
         return issues
 
@@ -388,23 +399,27 @@ class PythonASTAnalyzer:
             # Голый except
             if isinstance(node, ast.ExceptHandler):
                 if node.type is None:
-                    issues.append(Issue(
-                        severity="error",
-                        line=node.lineno,
-                        message="Голый except: укажи конкретное исключение",
-                        rule="bare-except",
-                    ))
+                    issues.append(
+                        Issue(
+                            severity="error",
+                            line=node.lineno,
+                            message="Голый except: укажи конкретное исключение",
+                            rule="bare-except",
+                        )
+                    )
 
             # Слишком глубокая вложенность
             if isinstance(node, (ast.For, ast.While, ast.If)):
                 depth = self._calc_nesting_depth(node)
                 if depth > 4:
-                    issues.append(Issue(
-                        severity="warning",
-                        line=node.lineno,
-                        message=f"Глубина вложенности {depth} (рекомендуется ≤ 4)",
-                        rule="nested-depth",
-                    ))
+                    issues.append(
+                        Issue(
+                            severity="warning",
+                            line=node.lineno,
+                            message=f"Глубина вложенности {depth} (рекомендуется ≤ 4)",
+                            rule="nested-depth",
+                        )
+                    )
 
         return issues
 
@@ -412,7 +427,7 @@ class PythonASTAnalyzer:
         """Вычислить глубину вложенности."""
         max_depth = depth
         for child in ast.iter_child_nodes(node):
-            if isinstance(child, (ast.For, ast.While, Ast.If, ast.AsyncFor, ast.Try)):
+            if isinstance(child, (ast.For, ast.While, ast.If, ast.AsyncFor, ast.Try)):
                 child_depth = self._calc_nesting_depth(child, depth + 1)
                 max_depth = max(max_depth, child_depth)
         return max_depth

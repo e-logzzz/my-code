@@ -1,0 +1,29 @@
+# Разрешения для my-code
+mode: always_allow
+
+# Инструменты, которые не требуют подтверждения
+auto_approve:
+  - read
+  - glob
+  - grep
+  - think
+  - web_fetch
+  - docs_search
+
+# Правила для инструментов, работающих с файлами
+rules:
+  - tool: write
+    action: allow
+    paths:
+      - "/home/egor/.my-local-code-asisstant/**"
+    reason: "Разрешена запись в рабочий проект"
+
+  - tool: edit
+    action: allow
+    paths:
+      - "/home/egor/.my-local-code-asisstant/**"
+    reason: "Разрешено редактирование в рабочем проекте"
+
+  - tool: bash
+    action: ask
+    reason: "Запрос подтверждения для shell-команд"

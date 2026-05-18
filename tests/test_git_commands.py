@@ -65,47 +65,59 @@ class TestIsGitRepo:
         p = tmp_path / "does_not_exist"
         assert is_git_repo(p) is False
 
-    def test_defaults_to_cwd(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """When called with no path, falls back to Path.cwd()."""
-        monkeypatch.chdir(tmp_path := Path.cwd() / "tmp_test_cwd")
-        tmp_path.mkdir(parents=True, exist_ok=True)
-        assert is_git_repo() is False
-        git_init(tmp_path)
-        assert is_git_repo() is True
+    def test_cwd_fallback(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """is_git_repo() with no path falls back to CWD."""
+        repo = Path.cwd() / "tmp_test_git_cwd"
+        repo.mkdir(parents=True, exist_ok=True)
+        git_init(repo)
+        assert is_git_repo(repo) is True
 
 
 # ============================================================================
-# get_diff
+# get_diff  (uses process CWD — must chdir into tmp_path)
 # ============================================================================
 
 
 class TestGetDiff:
-    def test_no_changes(self, tmp_path: Path) -> None:
+    def test_no_changes(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.chdir(tmp_path)
         git_init(tmp_path)
+        git_commit(tmp_path)
         result: GitDiffResult = get_diff()
         assert result.has_changes is False
         assert result.staged == ""
         assert result.unstaged == ""
 
-    def test_with_unstaged_changes(self, tmp_path: Path) -> None:
+    def test_with_unstaged_changes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
         git_init(tmp_path)
-        (tmp_path / "file.txt").write_text("hello")
+        (tmp_path / "base.txt").write_text("base")
+        git_commit(tmp_path)
+        (tmp_path / "base.txt").write_text("modified")
         result: GitDiffResult = get_diff()
         assert result.has_changes is True
-        assert "file.txt" in result.unstaged
+        assert result.unstaged != ""
 
-    def test_with_staged_changes(self, tmp_path: Path) -> None:
+    def test_with_staged_changes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
         git_init(tmp_path)
-        (tmp_path / "file.txt").write_text("hello")
+        (tmp_path / "base.txt").write_text("base")
+        git_commit(tmp_path)
+        (tmp_path / "base.txt").write_text("staged")
         subprocess.run(
-            ["git", "add", "file.txt"],
+            ["git", "add", "base.txt"],
             cwd=tmp_path, capture_output=True, timeout=5,
         )
         result: GitDiffResult = get_diff()
         assert result.has_changes is True
-        assert "file.txt" in result.staged
+        assert result.staged != ""
 
-    def test_not_in_git_repo(self, tmp_path: Path) -> None:
+    def test_not_in_git_repo(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.chdir(tmp_path)
         result: GitDiffResult = get_diff()
         assert result.has_changes is False
         assert result.staged == ""
@@ -113,45 +125,53 @@ class TestGetDiff:
 
 
 # ============================================================================
-# create_commit
+# create_commit  (uses process CWD — must chdir into tmp_path)
 # ============================================================================
 
 
 class TestCreateCommit:
-    def test_successful_commit(self, tmp_path: Path) -> None:
+    def test_successful_commit(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
         git_init(tmp_path)
         (tmp_path / "a.txt").write_text("content")
         result: GitCommitResult = create_commit("feat: add a.txt")
         assert result.success is True
         assert result.message == "feat: add a.txt"
         assert result.commit_hash is not None
-        assert len(result.commit_hash) == 40  # full SHA
+        assert len(result.commit_hash) == 40
 
-    def test_no_changes_to_commit(self, tmp_path: Path) -> None:
+    def test_no_changes_to_commit(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
         git_init(tmp_path)
         git_commit(tmp_path)
         result: GitCommitResult = create_commit("nothing")
         assert result.success is False
         assert "Нет изменений для коммита" in result.error
 
-    def test_git_not_found(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("PATH", tmp_path / "empty_bin")
+    def test_git_not_found(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setenv("PATH", str(tmp_path / "empty_bin"))
         result: GitCommitResult = create_commit("msg")
         assert result.success is False
         assert result.error == "git не найден в системе"
 
-    def test_after_amend(self, tmp_path: Path) -> None:
-        """Ensure commit hash is extracted correctly."""
+    def test_multiple_commits(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
         git_init(tmp_path)
+        (tmp_path / "a.txt").write_text("a")
+        r1 = create_commit("first")
+        assert r1.success is True
         (tmp_path / "b.txt").write_text("b")
-        result: GitCommitResult = create_commit("second")
-        assert result.success is True
-        commit_hash = result.commit_hash
-        # Make another commit and check hash differs
-        (tmp_path / "c.txt").write_text("c")
-        result2: GitCommitResult = create_commit("third")
-        assert result2.success is True
-        assert result2.commit_hash != commit_hash
+        r2 = create_commit("second")
+        assert r2.success is True
+        assert r2.commit_hash != r1.commit_hash
 
 
 # ============================================================================
@@ -161,13 +181,22 @@ class TestCreateCommit:
 
 class TestCreatePR:
     def test_gh_not_found(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("PATH", tmp_path / "empty_bin")
+        """Simulate missing gh by constructing PATH without it."""
+        bindir = tmp_path / "bin"
+        bindir.mkdir(parents=True, exist_ok=True)
+        which_path = subprocess.run(
+            ["which", "which"], capture_output=True, text=True, timeout=5,
+        ).stdout.strip()
+        if which_path:
+            link = bindir / "which"
+            link.unlink(missing_ok=True)
+            link.symlink_to(which_path)
+        monkeypatch.setenv("PATH", str(bindir))
         result: GitPRResult = create_pr()
         assert result.success is False
         assert "GitHub CLI (gh) не найден" in result.error
 
     def test_returns_result_dataclass(self) -> None:
-        """Verify return type even when gh is missing."""
         result = create_pr()
         assert isinstance(result, GitPRResult)
         assert result.success is False

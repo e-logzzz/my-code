@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import difflib
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -83,19 +83,23 @@ class DiffTracker:
         # Вычисляем diff
         old_lines = old_content.splitlines(keepends=True)
         new_lines = new_content.splitlines(keepends=True)
-        diff_lines = list(difflib.unified_diff(
-            old_lines,
-            new_lines,
-            fromfile=f"a/{file_path}",
-            tofile=f"b/{file_path}",
-        ))
+        diff_lines = list(
+            difflib.unified_diff(
+                old_lines,
+                new_lines,
+                fromfile=f"a/{file_path}",
+                tofile=f"b/{file_path}",
+            )
+        )
         diff_text = "".join(diff_lines)
 
         # Считаем количество изменённых строк
-        lines_changed = sum(
-            1 for line in diff_lines
-            if line.startswith("+") or line.startswith("-")
-        ) - 2  # минус заголовки a/ b/
+        lines_changed = (
+            sum(
+                1 for line in diff_lines if line.startswith("+") or line.startswith("-")
+            )
+            - 2
+        )  # минус заголовки a/ b/
 
         record = DiffRecord(
             file_path=file_path,
@@ -134,7 +138,9 @@ class DiffTracker:
         lines = diff.diff_text.split("\n")
         if len(lines) > max_lines:
             lines = lines[:max_lines]
-            lines.append(f"   ... и ещё {len(diff.diff_text.splitlines()) - max_lines} строк")
+            lines.append(
+                f"   ... и ещё {len(diff.diff_text.splitlines()) - max_lines} строк"
+            )
 
         return header + "\n".join(lines)
 

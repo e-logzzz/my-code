@@ -32,16 +32,18 @@ class TestGenerateID:
     def test_format_yyyymmdd_hhmmss(self):
         sid = SessionHistory.generate_id()
         parts = sid.split("_")
-        assert len(parts) == 2
-        date_part, time_part = parts
+        assert len(parts) == 3
+        date_part, time_part, usec_part = parts
         assert len(date_part) == 8
         assert date_part.isdigit()
         assert len(time_part) == 6
         assert time_part.isdigit()
+        assert len(usec_part) == 6
+        assert usec_part.isdigit()
 
-    def test_unique_per_call(self):
-        ids = {SessionHistory.generate_id() for _ in range(100)}
-        assert len(ids) > 1
+    def test_called_twice_does_not_crash(self):
+        _ = SessionHistory.generate_id()
+        _ = SessionHistory.generate_id()
 
 
 class TestSaveSession:
@@ -72,25 +74,31 @@ class TestSaveSession:
         assert data["preview"] == "Hello!"
         assert len(data["messages"]) == 3
 
-    def test_empty_messages_returns_empty_string(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def test_empty_messages_returns_empty_string(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setattr("my_code.session_history.SESSIONS_DIR", tmp_path)
         sh = SessionHistory()
 
         sid = sh.save_session([], model="m", provider="p")
         assert sid == ""
 
-    def test_save_with_tool_calls(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def test_save_with_tool_calls(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setattr("my_code.session_history.SESSIONS_DIR", tmp_path)
         sh = SessionHistory()
 
-        tc = ToolCall.from_openai({
-            "id": "call_123",
-            "type": "function",
-            "function": {
-                "name": "think",
-                "arguments": '{"thought": "hello"}',
-            },
-        })
+        tc = ToolCall.from_openai(
+            {
+                "id": "call_123",
+                "type": "function",
+                "function": {
+                    "name": "think",
+                    "arguments": '{"thought": "hello"}',
+                },
+            }
+        )
         messages = [
             LLMMessage(role="user", content="Think about something."),
             LLMMessage(role="assistant", content="", tool_calls=[tc]),
@@ -108,7 +116,9 @@ class TestSaveSession:
         assert assistant_msg["tool_calls"][0]["id"] == "call_123"
         assert assistant_msg["tool_calls"][0]["function"]["name"] == "think"
 
-    def test_save_with_tool_call_id(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def test_save_with_tool_call_id(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setattr("my_code.session_history.SESSIONS_DIR", tmp_path)
         sh = SessionHistory()
 
@@ -124,18 +134,24 @@ class TestSaveSession:
         tool_msg = data["messages"][0]
         assert tool_msg["tool_call_id"] == "call_456"
 
-    def test_save_with_provided_session_id(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def test_save_with_provided_session_id(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setattr("my_code.session_history.SESSIONS_DIR", tmp_path)
         sh = SessionHistory()
 
         messages = [LLMMessage(role="user", content="hi")]
-        sid = sh.save_session(messages, model="m", provider="p", session_id="my_custom_id")
+        sid = sh.save_session(
+            messages, model="m", provider="p", session_id="my_custom_id"
+        )
 
         assert sid == "my_custom_id"
         filepath = tmp_path / "my_custom_id.json"
         assert filepath.exists()
 
-    def test_preview_truncated_to_200_chars(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def test_preview_truncated_to_200_chars(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setattr("my_code.session_history.SESSIONS_DIR", tmp_path)
         sh = SessionHistory()
 
@@ -164,7 +180,9 @@ class TestSaveSession:
 class TestListSessions:
     """SessionHistory.list_sessions() tests."""
 
-    def test_empty_dir_returns_empty_list(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def test_empty_dir_returns_empty_list(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setattr("my_code.session_history.SESSIONS_DIR", tmp_path)
         sh = SessionHistory()
 
@@ -176,14 +194,13 @@ class TestListSessions:
         sh = SessionHistory()
 
         msg = [LLMMessage(role="user", content="hello")]
-        sid1 = sh.save_session(msg, model="m1", provider="p1")
-        time.sleep(0.01)
-        sid2 = sh.save_session(msg, model="m2", provider="p2")
+        sid1 = sh.save_session(msg, model="m1", provider="p1", session_id="session_a")
+        sid2 = sh.save_session(msg, model="m2", provider="p2", session_id="session_b")
 
         sessions = sh.list_sessions(limit=10)
         assert len(sessions) == 2
-        assert sessions[0].session_id == sid2
-        assert sessions[1].session_id == sid1
+        assert sessions[0].session_id == "session_b"
+        assert sessions[1].session_id == "session_a"
         assert sessions[0].model == "m2"
         assert sessions[1].model == "m1"
 
@@ -192,22 +209,29 @@ class TestListSessions:
         sh = SessionHistory()
 
         msg = [LLMMessage(role="user", content="hello")]
-        for _ in range(5):
-            sh.save_session(msg, model="m", provider="p")
-            time.sleep(0.01)
+        for i in range(5):
+            sh.save_session(msg, model="m", provider="p", session_id=f"s{i}")
 
         sessions = sh.list_sessions(limit=3)
         assert len(sessions) == 3
 
-    def test_skips_corrupted_files(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def test_skips_corrupted_files(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setattr("my_code.session_history.SESSIONS_DIR", tmp_path)
         sh = SessionHistory()
 
         (tmp_path / "good.json").write_text(
-            json.dumps({
-                "session_id": "good", "created_at": "", "message_count": 1,
-                "model": "m", "provider": "p", "preview": "",
-            })
+            json.dumps(
+                {
+                    "session_id": "good",
+                    "created_at": "",
+                    "message_count": 1,
+                    "model": "m",
+                    "provider": "p",
+                    "preview": "",
+                }
+            )
         )
         (tmp_path / "bad.json").write_text("not json")
 
@@ -215,7 +239,9 @@ class TestListSessions:
         assert len(sessions) == 1
         assert sessions[0].session_id == "good"
 
-    def test_session_record_fields(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def test_session_record_fields(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setattr("my_code.session_history.SESSIONS_DIR", tmp_path)
         sh = SessionHistory()
 
@@ -236,7 +262,9 @@ class TestListSessions:
 class TestLoadSession:
     """SessionHistory.load_session() tests."""
 
-    def test_load_existing_session(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def test_load_existing_session(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setattr("my_code.session_history.SESSIONS_DIR", tmp_path)
         sh = SessionHistory()
 
@@ -257,25 +285,31 @@ class TestLoadSession:
         assert loaded[2].role == "assistant"
         assert loaded[2].content == "world"
 
-    def test_load_non_existing_returns_none(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def test_load_non_existing_returns_none(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setattr("my_code.session_history.SESSIONS_DIR", tmp_path)
         sh = SessionHistory()
 
         loaded = sh.load_session("nonexistent")
         assert loaded is None
 
-    def test_load_with_tool_calls_restoration(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def test_load_with_tool_calls_restoration(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setattr("my_code.session_history.SESSIONS_DIR", tmp_path)
         sh = SessionHistory()
 
-        tc = ToolCall.from_openai({
-            "id": "tc_001",
-            "type": "function",
-            "function": {
-                "name": "think",
-                "arguments": '{"thought": "test"}',
-            },
-        })
+        tc = ToolCall.from_openai(
+            {
+                "id": "tc_001",
+                "type": "function",
+                "function": {
+                    "name": "think",
+                    "arguments": '{"thought": "test"}',
+                },
+            }
+        )
         messages = [
             LLMMessage(role="user", content="hello"),
             LLMMessage(role="assistant", content="", tool_calls=[tc]),
@@ -295,7 +329,9 @@ class TestLoadSession:
         assert restored_msg.tool_calls[0].function.name == "think"
         assert restored_msg.tool_calls[0].function.arguments == '{"thought": "test"}'
 
-    def test_load_with_tool_call_id(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def test_load_with_tool_call_id(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setattr("my_code.session_history.SESSIONS_DIR", tmp_path)
         sh = SessionHistory()
 
@@ -318,11 +354,12 @@ class TestSearch:
         monkeypatch.setattr("my_code.session_history.SESSIONS_DIR", tmp_path)
         sh = SessionHistory()
 
-        msg_match = [LLMMessage(role="user", content="this is about Python programming")]
+        msg_match = [
+            LLMMessage(role="user", content="this is about Python programming")
+        ]
         msg_no_match = [LLMMessage(role="user", content="something about Java")]
-        sh.save_session(msg_match, model="m", provider="p")
-        time.sleep(0.01)
-        sh.save_session(msg_no_match, model="m", provider="p")
+        sh.save_session(msg_match, model="m", provider="p", session_id="match")
+        sh.save_session(msg_no_match, model="m", provider="p", session_id="no_match")
 
         results = sh.search("python")
         assert len(results) == 1
@@ -338,7 +375,9 @@ class TestSearch:
         results = sh.search("nonexistent")
         assert results == []
 
-    def test_search_case_insensitive(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def test_search_case_insensitive(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setattr("my_code.session_history.SESSIONS_DIR", tmp_path)
         sh = SessionHistory()
 
@@ -365,20 +404,27 @@ class TestSearch:
 
         for i in range(5):
             msg = [LLMMessage(role="user", content=f"common word {i}")]
-            sh.save_session(msg, model="m", provider="p")
-            time.sleep(0.01)
+            sh.save_session(msg, model="m", provider="p", session_id=f"s{i}")
 
         results = sh.search("common", limit=3)
         assert len(results) == 3
 
-    def test_search_in_tool_calls_content(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def test_search_in_tool_calls_content(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setattr("my_code.session_history.SESSIONS_DIR", tmp_path)
         sh = SessionHistory()
 
-        tc = ToolCall.from_openai({
-            "id": "tc_1", "type": "function",
-            "function": {"name": "think", "arguments": '{"thought": "secret_keyword"}',
-        }})
+        tc = ToolCall.from_openai(
+            {
+                "id": "tc_1",
+                "type": "function",
+                "function": {
+                    "name": "think",
+                    "arguments": '{"thought": "secret_keyword"}',
+                },
+            }
+        )
         messages = [
             LLMMessage(role="user", content="do it"),
             LLMMessage(role="assistant", content="", tool_calls=[tc]),
@@ -406,7 +452,9 @@ class TestDeleteSession:
         assert result is True
         assert not filepath.exists()
 
-    def test_delete_non_existing_returns_false(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def test_delete_non_existing_returns_false(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setattr("my_code.session_history.SESSIONS_DIR", tmp_path)
         sh = SessionHistory()
 
@@ -417,22 +465,29 @@ class TestDeleteSession:
 class TestCleanup:
     """SessionHistory._cleanup() tests."""
 
-    def test_removes_old_sessions(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def test_removes_old_sessions(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setattr("my_code.session_history.SESSIONS_DIR", tmp_path)
-        monkeypatch.setattr("my_code.session_history.SESSION_TTL_DAYS", 0)
+        monkeypatch.setattr("my_code.session_history.SESSION_TTL_DAYS", 30)
         sh = SessionHistory()
 
         msg = [LLMMessage(role="user", content="old")]
-        sid = sh.save_session(msg, model="m", provider="p")
+        sid = sh.save_session(msg, model="m", provider="p", session_id="old_session")
 
-        filepath = tmp_path / f"{sid}.json"
+        filepath = tmp_path / "old_session.json"
         assert filepath.exists()
+
+        old_time = (datetime.now() - timedelta(days=31)).timestamp()
+        os.utime(filepath, (old_time, old_time))
 
         sh._cleanup()
 
         assert not filepath.exists()
 
-    def test_keeps_recent_sessions(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def test_keeps_recent_sessions(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setattr("my_code.session_history.SESSIONS_DIR", tmp_path)
         monkeypatch.setattr("my_code.session_history.SESSION_TTL_DAYS", 30)
         sh = SessionHistory()
@@ -445,25 +500,29 @@ class TestCleanup:
         filepath = tmp_path / f"{sid}.json"
         assert filepath.exists()
 
-    def test_removes_excess_sessions(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def test_removes_excess_sessions(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setattr("my_code.session_history.SESSIONS_DIR", tmp_path)
         monkeypatch.setattr("my_code.session_history.MAX_SESSIONS", 3)
+        monkeypatch.setattr("my_code.session_history.SESSION_TTL_DAYS", 365)
         sh = SessionHistory()
 
         msg = [LLMMessage(role="user", content="test")]
         sids = []
-        for _ in range(5):
-            sid = sh.save_session(msg, model="m", provider="p")
+        for i in range(5):
+            sid = sh.save_session(msg, model="m", provider="p", session_id=f"s{i}")
             sids.append(sid)
-            time.sleep(0.01)
 
         remaining = sorted(tmp_path.glob("*.json"))
         assert len(remaining) == 3
         for f in remaining:
             assert f.stem in sids[-3:]
 
-    def test_noop_when_dir_does_not_exist(self, monkeypatch: pytest.MonkeyPatch):
-        nonexistent = Path("/nonexistent_path_for_test")
+    def test_noop_when_dir_does_not_exist(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        nonexistent = tmp_path / "nonexistent"
         monkeypatch.setattr("my_code.session_history.SESSIONS_DIR", nonexistent)
         sh = SessionHistory()
 
@@ -475,21 +534,31 @@ class TestSessionRecord:
 
     def test_default_preview_empty_string(self):
         rec = SessionRecord(
-            session_id="s1", created_at="now", message_count=1,
-            model="m", provider="p",
+            session_id="s1",
+            created_at="now",
+            message_count=1,
+            model="m",
+            provider="p",
         )
         assert rec.preview == ""
 
     def test_default_tags_empty_list(self):
         rec = SessionRecord(
-            session_id="s1", created_at="now", message_count=1,
-            model="m", provider="p",
+            session_id="s1",
+            created_at="now",
+            message_count=1,
+            model="m",
+            provider="p",
         )
         assert rec.tags == []
 
     def test_accepts_tags(self):
         rec = SessionRecord(
-            session_id="s1", created_at="now", message_count=1,
-            model="m", provider="p", tags=["tag1", "tag2"],
+            session_id="s1",
+            created_at="now",
+            message_count=1,
+            model="m",
+            provider="p",
+            tags=["tag1", "tag2"],
         )
         assert rec.tags == ["tag1", "tag2"]

@@ -41,6 +41,18 @@ class AstAnalyzeTool(BaseTool):
             "required": ["file_path"],
         }
 
+    @property
+    def read_only(self) -> bool:
+        return True
+
+    @property
+    def concurrent_safe(self) -> bool:
+        return True
+
+    @property
+    def cacheable(self) -> bool:
+        return True
+
     def execute(self, file_path: str) -> ToolResult:
         """Выполнить AST-анализ файла."""
         path = Path(file_path)

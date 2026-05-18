@@ -1,0 +1,147 @@
+# CI: Go build + Python sidecar tests
+# Phase 0: проверка Go-кода и Python-модуля sidecar
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  # ===========================================================================
+  # Go: build + vet
+  # ===========================================================================
+  go:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        go-version: ['1.22', '1.23']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go-version }}
+          cache: true
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go build
+        run: go build -o /dev/null ./cmd/my-code/
+
+  # ===========================================================================
+  # Python sidecar: lint + test
+  # ===========================================================================
+  python:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ['3.11', '3.12', '3.13']
+    defaults:
+      run:
+        working-directory: src/my_code_python
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install ruff pytest
+          if [ -f pyproject.toml ]; then pip install -e .; fi
+
+      - name: Ruff lint
+        run: ruff check .
+
+      - name: Test sidecar
+        run: |
+          cd ../..
+          PYTHONPATH=src python -c "
+          from my_code_python.handlers import create_server
+          server = create_server()
+          import json
+          resp = server.handle_request(json.dumps({
+              'jsonrpc': '2.0', 'id': 1, 'method': 'ping', 'params': {}
+          }))
+          result = json.loads(resp)
+          assert result['result'] == 'pong', f'Expected pong, got {result}'
+          print('Sidecar health check: OK')
+          "
+
+      - name: Test all RPC methods register
+        run: |
+          cd ../..
+          PYTHONPATH=src python -c "
+          from my_code_python.handlers import create_server
+          server = create_server()
+          methods = sorted(server._methods.keys())
+          print(f'Registered {len(methods)} methods')
+          expected = 37
+          assert len(methods) >= 35, f'Expected >=35 methods, got {len(methods)}'
+          for m in sorted(methods):
+              print(f'  - {m}')
+          "
+
+  # ===========================================================================
+  # Integration: Go + Python sidecar
+  # ===========================================================================
+  integration:
+    runs-on: ubuntu-latest
+    needs: [go, python]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python deps
+        run: |
+          pip install -e src/my_code_python
+
+      - name: Go build
+        run: go build -o my-code ./cmd/my-code/
+
+      - name: Integration test
+        run: |
+          # Запускаем Go-бинарник и проверяем, что он видит Python sidecar
+          timeout 5 ./my-code --mode=cli 2>&1 | grep -q "Python sidecar ready" && \
+            echo "Integration: Go + Python sidecar OK" || \
+            (echo "Integration FAILED"; exit 1)
+
+      - name: Integration test — Python RPC
+        run: |
+          # Проверяем прямой вызов Python sidecar через Go-клиент
+          PYTHONPATH=src python3 -c "
+          import json
+          # Симуляция Go-клиента: запрос через stdin/stdout
+          import subprocess
+          proc = subprocess.Popen(
+              ['python3', '-m', 'my_code_python'],
+              stdin=subprocess.PIPE,
+              stdout=subprocess.PIPE,
+              stderr=subprocess.DEVNULL,
+              text=True,
+              env={'PYTHONPATH': 'src'}
+          )
+          # Отправляем ping
+          out, _ = proc.communicate(
+              input=json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'ping', 'params': {}}) + '\n' +
+                      json.dumps({'jsonrpc': '2.0', 'id': 2, 'method': 'sidecar.info', 'params': {}}) + '\n'
+          )
+          lines = out.strip().split('\n')
+          for line in lines:
+              data = json.loads(line)
+              assert 'result' in data or 'error' in data, f'Unexpected response: {line}'
+          print(f'RPC integration OK: {len(lines)} responses')
+          "

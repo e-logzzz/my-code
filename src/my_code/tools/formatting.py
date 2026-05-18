@@ -37,11 +37,15 @@ def ruff_format(file_path: Path, extra_args: str = "") -> FormatResult:
         # Сначала проверяем, нужно ли форматирование
         check_args = ["ruff", "format", "--check", str(file_path)]
         if extra_args:
-            check_args = ["ruff", "format", "--check"] + extra_args.split() + [str(file_path)]
+            check_args = (
+                ["ruff", "format", "--check"] + extra_args.split() + [str(file_path)]
+            )
 
         check = subprocess.run(
             check_args,
-            capture_output=True, text=True, timeout=30,
+            capture_output=True,
+            text=True,
+            timeout=30,
         )
 
         if check.returncode == 0:
@@ -55,7 +59,9 @@ def ruff_format(file_path: Path, extra_args: str = "") -> FormatResult:
 
         result = subprocess.run(
             format_args,
-            capture_output=True, text=True, timeout=30,
+            capture_output=True,
+            text=True,
+            timeout=30,
         )
 
         if result.returncode != 0:

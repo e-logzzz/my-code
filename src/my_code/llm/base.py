@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Generator
 
-from my_code.tools import ToolCall
+if TYPE_CHECKING:
+    from my_code.tools import ToolCall
 
 
 @dataclass
@@ -93,6 +94,29 @@ class BaseLLMProvider(ABC):
         """Подсчитать количество токенов в тексте (приблизительно)."""
         ...
 
+    def chat_stream(
+        self,
+        messages: list[LLMMessage],
+        tools: list[dict] | None = None,
+        **kwargs,
+    ) -> Generator[tuple[str, Any], None, None]:
+        """Потоковый ответ LLM.
+
+        Генерирует кортежи (event_type, data):
+        - ("content", str) — очередной токен/фрагмент текста
+        - ("tool_calls", list[ToolCall]) — готовые вызовы инструментов
+        - ("done", LLMResponse) — завершение, финальный ответ
+
+        По умолчанию использует не-потоковый chat() и выдаёт всё сразу.
+        Переопределяется в провайдерах, поддерживающих streaming.
+        """
+        response = self.chat(messages=messages, tools=tools, **kwargs)
+        if response and response.has_tool_calls:
+            yield ("tool_calls", response.tool_calls)
+        elif response:
+            yield ("content", response.content)
+        yield ("done", response if response else LLMResponse(content=""))
+
     def prepare_messages(self, messages: list[LLMMessage]) -> list[dict]:
         """Преобразовать LLMMessage в формат для API.
 
@@ -109,24 +133,31 @@ class BaseLLMProvider(ABC):
                 entry["content"] = msg.content
                 entry["tool_call_id"] = msg.tool_call_id or ""
             elif msg.role == "assistant" and msg.tool_calls:
-                # Ассистент может иметь и текст, и tool_calls
-                if msg.content:
-                    entry["content"] = msg.content
-                else:
-                    entry["content"] = None
-                entry["tool_calls"] = [
-                    {
-                        "id": tc.id,
-                        "type": tc.type,
-                        "function": {
-                            "name": tc.function.name if tc.function else "",
-                            "arguments": _ensure_json_string(
-                                tc.function.arguments if tc.function else {}
-                            ),
-                        },
-                    }
-                    for tc in msg.tool_calls
-                ]
+                # Для assistant с tool_calls: content может быть строкой или отсутствовать
+                # Некоторые API (Ollama/GLM) не принимают content: null
+                msg_dict: dict[str, Any] = {
+                    "role": "assistant",
+                    "content": msg.content or "",
+                }
+                tool_calls_data = []
+                for tc in msg.tool_calls:
+                    args = tc.function.arguments if tc.function else "{}"
+                    if not isinstance(args, str):
+                        args = json.dumps(args)
+                    tool_calls_data.append(
+                        {
+                            "id": tc.id,
+                            "type": tc.type or "function",
+                            "function": {
+                                "name": tc.function.name if tc.function else "",
+                                "arguments": args,
+                            },
+                        }
+                    )
+                msg_dict["tool_calls"] = tool_calls_data
+                entry = msg_dict
+                # Больше не используем continue — entry уже содержит нужные данные
+                # и будет добавлена в result через result.append(entry)
             else:
                 entry["content"] = msg.content
 

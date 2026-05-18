@@ -37,6 +37,18 @@ class ThinkTool(BaseTool):
             "required": ["thought"],
         }
 
+    @property
+    def read_only(self) -> bool:
+        return True
+
+    @property
+    def concurrent_safe(self) -> bool:
+        return True
+
+    @property
+    def cacheable(self) -> bool:
+        return False
+
     def execute(self, thought: str = "") -> ToolResult:
         """Выполнить thinking."""
         return ToolResult(

@@ -1,0 +1,11 @@
+llm_provider: ollama
+llm_model: qwen3:14b
+temperature: 0.3
+max_tokens: 8192
+permission_mode: always_allow
+openai:
+  api_key: ""
+  base_url: "https://api.openai.com/v1"
+ollama:
+  url: "http://localhost:11434"
+log_level: info

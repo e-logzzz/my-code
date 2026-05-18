@@ -1,4 +1,4 @@
-"""Integration tests: tool calling с qwen3.5:9b через Ollama.
+"""Integration tests: tool calling с glm-4.7-flash через Ollama.
 
 Эти тесты проверяют полный pipeline:
 - LLM → tool definitions → tool calls → execution → result → LLM
@@ -17,9 +17,9 @@ from my_code.agent import AgentLoop
 from my_code.llm import LLMMessage, OllamaProvider
 from my_code.tools import ToolCall, ToolRegistry
 
-# qwen3.5:9b часто использует reasoning, оставляя content пустым.
+# glm-4.7-flash может использовать reasoning (скрытое мышление).
 # Это особенность модели, не ошибка.
-QWEN_USES_REASONING = True
+GLM_USES_REASONING = True
 
 # ============================================================================
 # Тесты конфигурации инструментов
@@ -63,28 +63,28 @@ class TestToolDefinitions:
 
 
 class TestBasicChat:
-    """Проверка, что qwen3.5:9b отвечает без инструментов."""
+    """Проверка, что glm-4.7-flash отвечает без инструментов."""
 
     @pytest.mark.timeout(120)
-    def test_simple_greeting(self, qwen_provider: OllamaProvider):
+    def test_simple_greeting(self, glm_provider: OllamaProvider):
         """Модель должна отвечать на простое приветствие.
 
-        Примечание: qwen3.5:9b может возвращать ответ через reasoning,
+        Примечание: glm-4.7-flash может возвращать ответ через reasoning,
         оставляя поле content пустым. Это особенность модели.
         """
         messages = [
             LLMMessage(role="system", content="Ты — полезный ассистент. Отвечай кратко."),
             LLMMessage(role="user", content="Привет! Как дела? Ответь одной фразой."),
         ]
-        response = qwen_provider.chat(messages)
+        response = glm_provider.chat(messages)
 
         assert response is not None, "Модель не вернула ответ"
-        assert response.model == "qwen3.5:9b"
+        assert response.model == "glm-4.7-flash"
 
         if response.content:
             print(f"\n✅ Ответ: {response.content[:100]}...")
         else:
-            # qwen3.5:9b может вернуть пустой content если использует reasoning
+            # glm-4.7-flash может вернуть пустой content если использует reasoning
             print("\n⚠️ Модель вернула пустой content (возможно, ответ в reasoning)")
             # Проверяем, что хотя бы usage есть
             assert response.usage is not None, "Нет информации о токенах"
@@ -95,7 +95,7 @@ class TestBasicChat:
         )
 
     @pytest.mark.timeout(120)
-    def test_coding_question_no_tools(self, qwen_provider: OllamaProvider):
+    def test_coding_question_no_tools(self, glm_provider: OllamaProvider):
         """Модель должна отвечать на вопрос по коду текстом, не вызывая инструменты."""
         messages = [
             LLMMessage(
@@ -107,12 +107,12 @@ class TestBasicChat:
                 content="Что такое list comprehension в Python? Приведи пример.",
             ),
         ]
-        response = qwen_provider.chat(messages)
+        response = glm_provider.chat(messages)
 
         assert response is not None, "Модель не вернула ответ"
         assert response.content, "Модель не вернула текст"
         assert "list" in response.content.lower() or "List" in response.content
-        print(f"\n✅ Ответ содержит информацию о list comprehension")
+        print("\n✅ Ответ содержит информацию о list comprehension")
 
 
 # ============================================================================
@@ -124,7 +124,7 @@ class TestSingleToolCall:
     """Проверка, что модель может вызывать один инструмент."""
 
     @pytest.mark.timeout(120)
-    def test_think_tool(self, qwen_provider: OllamaProvider, tool_registry: ToolRegistry):
+    def test_think_tool(self, glm_provider: OllamaProvider, tool_registry: ToolRegistry):
         """Модель должна использовать think для размышлений, если попросить."""
         tools = tool_registry.get_definitions()
         messages = [
@@ -141,7 +141,7 @@ class TestSingleToolCall:
                 content="Сначала подумай (think), затем скажи мне 'тест пройден'.",
             ),
         ]
-        response = qwen_provider.chat(messages=messages, tools=tools)
+        response = glm_provider.chat(messages=messages, tools=tools)
 
         assert response is not None, "Модель не вернула ответ"
 
@@ -159,7 +159,7 @@ class TestSingleToolCall:
     @pytest.mark.timeout(120)
     def test_write_tool_hello_world(
         self,
-        qwen_provider: OllamaProvider,
+        glm_provider: OllamaProvider,
         tool_registry: ToolRegistry,
         test_dir: Path,
     ):
@@ -186,7 +186,7 @@ class TestSingleToolCall:
                 ),
             ),
         ]
-        response = qwen_provider.chat(messages=messages, tools=tools)
+        response = glm_provider.chat(messages=messages, tools=tools)
 
         assert response is not None, "Модель не вернула ответ"
 
@@ -216,7 +216,7 @@ class TestAgentLoop:
     @pytest.mark.timeout(300)  # 5 минут
     def test_full_agent_loop_simple(
         self,
-        qwen_provider: OllamaProvider,
+        glm_provider: OllamaProvider,
         tool_registry: ToolRegistry,
         test_dir: Path,
     ):
@@ -225,7 +225,7 @@ class TestAgentLoop:
         os.chdir(test_dir)
         try:
             loop = AgentLoop(
-                provider=qwen_provider,
+                provider=glm_provider,
                 tool_registry=tool_registry,
             )
 
@@ -280,7 +280,7 @@ class TestAgentLoop:
     @pytest.mark.timeout(300)
     def test_agent_reads_its_own_file(
         self,
-        qwen_provider: OllamaProvider,
+        glm_provider: OllamaProvider,
         tool_registry: ToolRegistry,
         test_dir: Path,
     ):
@@ -293,7 +293,7 @@ class TestAgentLoop:
             test_file.write_text("my-code test data: 42")
 
             loop = AgentLoop(
-                provider=qwen_provider,
+                provider=glm_provider,
                 tool_registry=tool_registry,
             )
 
@@ -397,10 +397,10 @@ class TestToolErrors:
 
 
 class TestPerformance:
-    """Замеры скорости ответов qwen3.5:9b."""
+    """Замеры скорости ответов glm-4.7-flash."""
 
     @pytest.mark.timeout(120)
-    def test_response_time_simple(self, qwen_provider: OllamaProvider):
+    def test_response_time_simple(self, glm_provider: OllamaProvider):
         """Замер времени ответа на простой запрос."""
         import time
 
@@ -410,7 +410,7 @@ class TestPerformance:
         ]
 
         start = time.time()
-        response = qwen_provider.chat(messages)
+        response = glm_provider.chat(messages)
         elapsed = time.time() - start
 
         assert response is not None, "Модель не вернула ответ"
@@ -426,7 +426,7 @@ class TestPerformance:
     @pytest.mark.timeout(120)
     def test_response_time_with_tools(
         self,
-        qwen_provider: OllamaProvider,
+        glm_provider: OllamaProvider,
         tool_registry: ToolRegistry,
     ):
         """Замер времени ответа с инструментами."""
@@ -448,7 +448,7 @@ class TestPerformance:
         ]
 
         start = time.time()
-        response = qwen_provider.chat(messages=messages, tools=tools)
+        response = glm_provider.chat(messages=messages, tools=tools)
         elapsed = time.time() - start
 
         assert response is not None, "Модель не вернула ответ"

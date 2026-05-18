@@ -51,6 +51,18 @@ class GrepTool(BaseTool):
             "required": ["pattern"],
         }
 
+    @property
+    def read_only(self) -> bool:
+        return True
+
+    @property
+    def concurrent_safe(self) -> bool:
+        return True
+
+    @property
+    def cacheable(self) -> bool:
+        return True
+
     def execute(self, pattern: str, include: str = "*", path: str = ".") -> ToolResult:
         """Выполнить поиск по содержимому."""
         search_path = Path(path).resolve()
@@ -91,7 +103,11 @@ class GrepTool(BaseTool):
             files_to_search = []
             include_pattern = include
 
-            for p in search_path.rglob(include_pattern) if "**" in include_pattern else search_path.glob(include_pattern):
+            for p in (
+                search_path.rglob(include_pattern)
+                if "**" in include_pattern
+                else search_path.glob(include_pattern)
+            ):
                 if p.is_file() and p.stat().st_size <= MAX_FILE_SIZE:
                     # Исключаем бинарные файлы и .git
                     if ".git" in p.parts:
@@ -135,8 +151,7 @@ class GrepTool(BaseTool):
 
             result = (
                 f"Результаты поиска '{pattern}' в '{include}':\n"
-                f"(показано {len(results)} из {len(results)})\n\n"
-                + "\n".join(results)
+                f"(показано {len(results)} из {len(results)})\n\n" + "\n".join(results)
             )
 
             return ToolResult(

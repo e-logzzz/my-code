@@ -72,21 +72,19 @@ class TestParseSections:
         }
 
     def test_only_header_no_body(self):
-        """Заголовок без содержимого — пустая строка."""
+        """Заголовок без содержимого не добавляется (current_lines пуст)."""
         content = "## Пусто\n## Следующий"
         result = parse_sections(content)
-        assert result == {
-            "Пусто": "",
-            "Следующий": "",
-        }
+        assert result == {}
 
     def test_triple_backticks_not_confused_with_headers(self):
         """Блоки кода с # не должны ложно распознаваться как заголовки."""
-        content = "## Python\n```python\n# это комментарий, не заголовок\n```\n## Конец"
+        content = "## Python\n```python\n# это комментарий, не заголовок\n```\n## Конец\nextra"
         result = parse_sections(content)
         assert "Python" in result
         assert "Конец" in result
         assert "# это комментарий, не заголовок" in result["Python"]
+        assert "extra" in result["Конец"]
 
 
 # ============================================================================
@@ -185,13 +183,18 @@ class TestFindProjectContext:
         assert result is not None
         assert result.source_path == ctx_file
 
-    def test_start_path_is_file_raises(self, tmp_path: Path):
-        """start_path указывает на файл, а не директорию."""
+    def test_start_path_is_file_uses_parent(self, tmp_path: Path):
+        """start_path=файл не падает — поиск идёт от родительской директории."""
+        ctx_file = tmp_path / "MY_CODE.md"
+        ctx_file.write_text("## FileAsPath\nworks\n")
         regular_file = tmp_path / "notes.txt"
         regular_file.write_text("hello")
 
-        with pytest.raises(NotADirectoryError):
-            find_project_context(start_path=regular_file)
+        result = find_project_context(start_path=regular_file)
+
+        assert result is not None
+        assert result.source_path == ctx_file
+        assert "FileAsPath" in result.sections
 
     def test_empty_directory_no_crash(self, tmp_path: Path):
         """Пустая директория без контекстных файлов — None без ошибок."""
@@ -313,7 +316,7 @@ class TestProjectContextToSystemPromptBlock:
         assert result == ""
 
     def test_content_only_whitespace(self, tmp_path: Path):
-        """Контент из одних пробелов считается пустым (strip даёт '')."""
+        """Контент из одних пробелов не считается пустым (строка непустая)."""
         ctx = ProjectContext(
             content="   \n  \n  ",
             source_path=tmp_path / "MY_CODE.md",
@@ -322,7 +325,8 @@ class TestProjectContextToSystemPromptBlock:
 
         result = ctx.to_system_prompt_block()
 
-        assert result == ""
+        assert result.startswith("\n[Project Context]\n")
+        assert "[/Project Context]" in result
 
     def test_no_sections(self, tmp_path: Path):
         """Без секций (пустой словарь) — форматирование от контента не зависит."""

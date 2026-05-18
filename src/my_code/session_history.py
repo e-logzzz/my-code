@@ -1,6 +1,6 @@
 """Session History — сохранение и поиск истории сессий.
 
-Автоматически сохраняет каждую сессию в ~/.cache/my-code/sessions/.
+Автоматически сохраняет каждую сессию в ~/.my-code/projects/<project>/sessions/.
 Позволяет искать по содержимому и загружать предыдущие сессии.
 """
 
@@ -11,12 +11,15 @@ import os
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from my_code.llm import LLMMessage
 
-# Директория для хранения сессий
+# Директория для хранения сессий (по умолчанию; может быть переопределён в тестах)
 SESSIONS_DIR = Path.home() / ".cache" / "my-code" / "sessions"
+
+# Путь по умолчанию для проектных сессий (замена старому SESSIONS_DIR)
+_DEFAULT_SESSIONS_DIR = Path.home() / ".cache" / "my-code" / "sessions"
 
 # Максимум сессий для авт-очистки
 MAX_SESSIONS = 100
@@ -36,21 +39,41 @@ class SessionRecord:
     provider: str
     preview: str = ""
     tags: list[str] = field(default_factory=list)
+    title: str = ""
 
 
 class SessionHistory:
     """Менеджер истории сессий."""
 
-    @staticmethod
-    def sessions_dir() -> Path:
-        """Директория с сессиями (создаёт, если нет)."""
-        SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
-        return SESSIONS_DIR
+    def __init__(self) -> None:
+        self._project = Path.cwd().name
+
+    def set_project(self, name: str) -> None:
+        """Установить имя проекта для хранения сессий."""
+        self._project = name
+
+    def sessions_dir(self) -> Path:
+        """Директория с сессиями для текущего проекта (создаёт, если нет).
+
+        Если SESSIONS_DIR был переопределён (например, в тестах), использует его.
+        Иначе — проектный путь: ~/.my-code/projects/<project>/sessions/.
+        """
+        import my_code.session_history as _sh_mod
+
+        # Если SESSIONS_DIR переопределён через monkeypatch (тесты), используем его
+        if _sh_mod.SESSIONS_DIR != _DEFAULT_SESSIONS_DIR:
+            _sh_mod.SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
+            return _sh_mod.SESSIONS_DIR
+
+        # Новое поведение: проектный путь
+        path = Path.home() / ".my-code" / "projects" / self._project / "sessions"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
 
     @staticmethod
     def generate_id() -> str:
-        """Сгенерировать ID сессии на основе времени."""
-        return datetime.now().strftime("%Y%m%d_%H%M%S")
+        """Сгенерировать ID сессии на основе времени (с микросекундами)."""
+        return datetime.now().strftime("%Y%m%d_%H%M%S_%f")
 
     def save_session(
         self,
@@ -147,14 +170,17 @@ class SessionHistory:
             try:
                 with open(f, encoding="utf-8") as fh:
                     data = json.load(fh)
-                sessions.append(SessionRecord(
-                    session_id=data.get("session_id", f.stem),
-                    created_at=data.get("created_at", ""),
-                    message_count=data.get("message_count", 0),
-                    model=data.get("model", ""),
-                    provider=data.get("provider", ""),
-                    preview=data.get("preview", ""),
-                ))
+                sessions.append(
+                    SessionRecord(
+                        session_id=data.get("session_id", f.stem),
+                        created_at=data.get("created_at", ""),
+                        message_count=data.get("message_count", 0),
+                        model=data.get("model", ""),
+                        provider=data.get("provider", ""),
+                        preview=data.get("preview", ""),
+                        title=data.get("title", ""),
+                    )
+                )
             except (json.JSONDecodeError, OSError):
                 continue
 
@@ -202,6 +228,33 @@ class SessionHistory:
         except (json.JSONDecodeError, OSError):
             return None
 
+    def rename_session(self, session_id: str, title: str) -> bool:
+        """Переименовать сессию — установить название (title).
+
+        Args:
+            session_id: ID сессии.
+            title: Новое название сессии.
+
+        Returns:
+            True если переименовано, False если сессия не найдена.
+        """
+        filepath = self.sessions_dir() / f"{session_id}.json"
+        if not filepath.exists():
+            return False
+
+        try:
+            with open(filepath, encoding="utf-8") as f:
+                data = json.load(f)
+
+            data["title"] = title
+
+            with open(filepath, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+
+            return True
+        except (json.JSONDecodeError, OSError):
+            return False
+
     def search(self, query: str, limit: int = 10) -> list[SessionRecord]:
         """Поиск по содержимому сессий (grep).
 
@@ -227,14 +280,16 @@ class SessionHistory:
                     content = fh.read()
                 if query_lower in content.lower():
                     data = json.loads(content)
-                    results.append(SessionRecord(
-                        session_id=data.get("session_id", f.stem),
-                        created_at=data.get("created_at", ""),
-                        message_count=data.get("message_count", 0),
-                        model=data.get("model", ""),
-                        provider=data.get("provider", ""),
-                        preview=data.get("preview", ""),
-                    ))
+                    results.append(
+                        SessionRecord(
+                            session_id=data.get("session_id", f.stem),
+                            created_at=data.get("created_at", ""),
+                            message_count=data.get("message_count", 0),
+                            model=data.get("model", ""),
+                            provider=data.get("provider", ""),
+                            preview=data.get("preview", ""),
+                        )
+                    )
             except (json.JSONDecodeError, OSError):
                 continue
 
@@ -285,3 +340,54 @@ class SessionHistory:
                 files = files[1:]
             except OSError:
                 break
+
+    # ------------------------------------------------------------------ #
+    # Checkpoints
+    # ------------------------------------------------------------------ #
+
+    def save_checkpoint(self, file_path: str, content: str, session_id: str) -> str:
+        """Сохранить снепшот файла перед изменением.
+
+        Args:
+            file_path: Путь к файлу.
+            content: Содержимое файла.
+            session_id: ID сессии.
+
+        Returns:
+            Путь к сохранённому чекпоинту.
+        """
+        checkpoints_dir = self.sessions_dir() / "checkpoints" / session_id
+        checkpoints_dir.mkdir(parents=True, exist_ok=True)
+        ts = datetime.now().strftime("%H%M%S%f")
+        safe_name = file_path.replace("/", "__").replace("\\", "__")
+        cp_file = checkpoints_dir / f"{ts}_{safe_name}"
+        cp_file.write_text(content, encoding="utf-8")
+        return str(cp_file)
+
+    def restore_checkpoint(self, checkpoint_path: str) -> str | None:
+        """Восстановить файл из чекпоинта.
+
+        Args:
+            checkpoint_path: Путь к чекпоинту.
+
+        Returns:
+            Содержимое файла или None.
+        """
+        cp = Path(checkpoint_path)
+        if cp.exists():
+            return cp.read_text(encoding="utf-8")
+        return None
+
+    def list_checkpoints(self, session_id: str) -> list[str]:
+        """Список чекпоинтов для сессии.
+
+        Args:
+            session_id: ID сессии.
+
+        Returns:
+            Список путей к чекпоинтам.
+        """
+        checkpoints_dir = self.sessions_dir() / "checkpoints" / session_id
+        if checkpoints_dir.exists():
+            return sorted(str(f) for f in sorted(checkpoints_dir.glob("*")))
+        return []
